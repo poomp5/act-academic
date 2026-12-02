@@ -10,8 +10,8 @@ export const CONFIG = {
   promptSub: "Raise your hand on the left, then swipe right",
 
   /** Shown after the logos land */
-  title: "ACT ACADEMIC DAY",
-  subtitle: "ฉลอง 125 ปี คณะภราดาเซนต์คาเบรียลแห่งประเทศไทย",
+  title: "ACT Academic Day",
+  subtitle: "Legacy to Future 2026",
 
   /** Hand-swipe tuning, as a fraction of SCREEN width */
   grabZone: 0.42, // hand must start left of this to grab the slider

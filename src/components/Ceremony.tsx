@@ -2,75 +2,148 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useMotionValue, useSpring, useTransform } from "motion/react";
-import { useHandTracker, type HandPoint } from "@/lib/useHandTracker";
+import { useVision, type VisionFrame, type VisionMode } from "@/lib/useVision";
+import { drawGrabZone, drawHand, drawOtherFace, drawSearching, drawTargetFace, faceBox } from "@/lib/overlay";
 import { sfx } from "@/lib/sfx";
 import { CONFIG } from "@/config";
 import Reveal from "./Reveal";
 
-type Phase = "start" | "ready" | "opened";
+type Phase = "start" | "scan" | "granted" | "slide" | "opened";
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 const OPEN_AT = 0.97;
+const GRANTED_HOLD_MS = 2400;
 
 export default function Ceremony() {
   const [phase, setPhase] = useState<Phase>("start");
   const phaseRef = useRef<Phase>("start");
-  const [grabbed, setGrabbed] = useState(false);
-  const [handSeen, setHandSeen] = useState(false);
-
-  const grabbedRef = useRef<false | "hand" | "mouse">(false);
-  const lastSeenRef = useRef(0);
-  const handSeenRef = useRef(false);
-  const openRef = useRef<() => void>(() => {});
-
-  const target = useMotionValue(0);
-  const progress = useSpring(target, { stiffness: 320, damping: 32 });
-  const cursorX = useMotionValue(0.5);
-  const cursorY = useMotionValue(0.5);
-  const cursorLeft = useTransform(cursorX, (v) => `${v * 100}%`);
-  const cursorTop = useTransform(cursorY, (v) => `${v * 100}%`);
-
-  const knobLeft = useTransform(progress, (p) => `calc(${p} * (100% - var(--knob)))`);
-  const fillWidth = useTransform(progress, (p) => `calc(${p} * (100% - var(--knob)) + var(--knob))`);
-  const curtainL = useTransform(progress, (p) => `${-p * 6}vw`);
-  const curtainR = useTransform(progress, (p) => `${p * 6}vw`);
-  const gapGlow = useTransform(progress, (p) => p);
-  const hintOpacity = useTransform(progress, (p) => 1 - p * 1.4);
-
   const setPhaseBoth = (p: Phase) => {
     phaseRef.current = p;
     setPhase(p);
   };
 
+  // ---------- face scan state ----------
+  const scanRef = useRef({ lock: null as null | { x: number; y: number }, progress: 0, lastT: 0, lastBlip: 0, missing: 0 });
+  const [faceCount, setFaceCount] = useState(0);
+  const faceCountRef = useRef(0);
+  const scanPct = useMotionValue(0);
+  const scanPctText = useTransform(scanPct, (v) => `${Math.floor(v * 100)}%`);
+  const verifiedXRef = useRef(0.5);
+  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  // ---------- slider state ----------
+  const [grabbed, setGrabbed] = useState(false);
+  const grabbedRef = useRef<false | "hand" | "mouse">(false);
+  const lastPalmRef = useRef<null | { x: number; y: number }>(null);
+  const lastSeenRef = useRef(0);
+  const openRef = useRef<() => void>(() => {});
+  const grantRef = useRef<() => void>(() => {});
+
+  const target = useMotionValue(0);
+  const progress = useSpring(target, { stiffness: 320, damping: 32 });
+  const knobLeft = useTransform(progress, (p) => `calc(${p} * (100% - var(--knob)))`);
+  const fillWidth = useTransform(progress, (p) => `calc(${p} * (100% - var(--knob)) + var(--knob))`);
+  const edgeGlow = useTransform(progress, (p) => p);
+
   const release = useCallback(() => {
     if (!grabbedRef.current) return;
     grabbedRef.current = false;
+    lastPalmRef.current = null;
     setGrabbed(false);
     target.set(0);
     sfx.stopRiser();
   }, [target]);
 
-  const stopTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const {
-    videoRef,
-    canvasRef,
-    status: camStatus,
-    error: camError,
-    start: startTracker,
-    stop: stopTracker,
-  } = useHandTracker(
-    useCallback(
-      (hand: HandPoint | null) => {
-        if (phaseRef.current !== "ready") return;
-        const now = performance.now();
-        if (hand) {
-          lastSeenRef.current = now;
-          cursorX.set(hand.x);
-          cursorY.set(hand.y);
-          if (!handSeenRef.current) {
-            handSeenRef.current = true;
-            setHandSeen(true);
+  // ---------- per-frame logic + drawing ----------
+  const onFrame = useCallback(
+    (f: VisionFrame) => {
+      const ph = phaseRef.current;
+
+      if (f.mode === "face") {
+        const s = scanRef.current;
+        const dt = Math.min(100, s.lastT ? f.now - s.lastT : 0);
+        s.lastT = f.now;
+        const boxes = f.faces.map((l) => faceBox(l, f.map));
+        if (faceCountRef.current !== boxes.length) {
+          faceCountRef.current = boxes.length;
+          setFaceCount(boxes.length);
+        }
+
+        if (boxes.length) {
+          s.missing = 0;
+          // keep following the locked face; otherwise pick the one closest to the centre
+          let idx = -1;
+          const lock = s.lock;
+          if (lock) {
+            let best = Infinity;
+            boxes.forEach((b, i) => {
+              const d = Math.hypot(b.cx - lock.x * f.W, b.cy - lock.y * f.H);
+              if (d < best && d < f.W * 0.2) {
+                best = d;
+                idx = i;
+              }
+            });
           }
+          if (idx < 0) {
+            let best = Infinity;
+            boxes.forEach((b, i) => {
+              const d = Math.hypot(b.cx - f.W / 2, (b.cy - f.H / 2) * 0.5);
+              if (d < best) {
+                best = d;
+                idx = i;
+              }
+            });
+            if (ph === "scan") sfx.lockOn();
+          }
+          const b = boxes[idx];
+          s.lock = { x: b.cx / f.W, y: b.cy / f.H };
+
+          if (ph === "scan") {
+            s.progress = Math.min(1, s.progress + dt / CONFIG.scanMs);
+            if (f.now - s.lastBlip > 180) {
+              s.lastBlip = f.now;
+              sfx.blip(1100 + s.progress * 1400);
+            }
+          }
+          boxes.forEach((o, i) => i !== idx && drawOtherFace(f.ctx, o));
+          drawTargetFace(f, f.faces[idx], b, s.progress, ph === "granted");
+          if (ph === "scan" && s.progress >= 1) grantRef.current();
+        } else {
+          s.missing += dt;
+          if (s.missing > 600 && s.lock) {
+            s.lock = null;
+            if (ph === "scan") sfx.lost();
+          }
+          if (ph === "scan" && s.missing > 300) s.progress = Math.max(0, s.progress - dt / 1500);
+          if (ph === "scan") drawSearching(f);
+        }
+        scanPct.set(s.progress);
+        return;
+      }
+
+      if (f.mode === "hand" && ph === "slide") {
+        const palms = f.hands.map((l) => {
+          const [x, y] = f.map(l[9].x, l[9].y);
+          return { x: x / f.W, y: y / f.H };
+        });
+        // the hand we follow: continuity while grabbed, else nearest to the verified person
+        let idx = -1;
+        let best = Infinity;
+        const ref = lastPalmRef.current;
+        palms.forEach((p, i) => {
+          const d = ref ? Math.hypot(p.x - ref.x, p.y - ref.y) : Math.abs(p.x - verifiedXRef.current);
+          if (d < best) {
+            best = d;
+            idx = i;
+          }
+        });
+
+        drawGrabZone(f, CONFIG.grabZone, grabbedRef.current ? 0 : 1);
+        f.hands.forEach((l, i) => drawHand(f, l, i === idx, !!grabbedRef.current));
+
+        if (idx >= 0) {
+          const hand = palms[idx];
+          lastSeenRef.current = f.now;
           if (grabbedRef.current === "mouse") return;
           if (!grabbedRef.current && hand.x < CONFIG.grabZone) {
             grabbedRef.current = "hand";
@@ -78,25 +151,38 @@ export default function Ceremony() {
             sfx.tick();
           }
           if (grabbedRef.current === "hand") {
+            lastPalmRef.current = hand;
             const p = clamp01((hand.x - CONFIG.swipeStart) / (CONFIG.swipeEnd - CONFIG.swipeStart));
             target.set(p);
             sfx.setRiser(p);
             if (p >= OPEN_AT) openRef.current();
           }
-        } else if (now - lastSeenRef.current > CONFIG.releaseAfterMs) {
-          if (handSeenRef.current) {
-            handSeenRef.current = false;
-            setHandSeen(false);
-          }
-          if (grabbedRef.current === "hand") release();
+        } else if (f.now - lastSeenRef.current > CONFIG.releaseAfterMs && grabbedRef.current === "hand") {
+          release();
         }
-      },
-      [cursorX, cursorY, target, release],
-    ),
+      }
+    },
+    [release, scanPct, target],
   );
 
+  const visionMode: VisionMode =
+    phase === "scan" || phase === "granted" ? "face" : phase === "slide" ? "hand" : "off";
+  const { videoRef, canvasRef, status, error, start, stop } = useVision(visionMode, onFrame);
+
+  // ---------- phase transitions ----------
+  const grant = useCallback(() => {
+    if (phaseRef.current !== "scan") return;
+    const s = scanRef.current;
+    s.progress = 1;
+    scanPct.set(1);
+    verifiedXRef.current = s.lock?.x ?? 0.5;
+    setPhaseBoth("granted");
+    sfx.granted();
+    timers.current.push(setTimeout(() => setPhaseBoth("slide"), GRANTED_HOLD_MS));
+  }, [scanPct]);
+
   const open = useCallback(() => {
-    if (phaseRef.current !== "ready") return;
+    if (phaseRef.current !== "slide") return;
     setPhaseBoth("opened");
     grabbedRef.current = false;
     setGrabbed(false);
@@ -105,48 +191,63 @@ export default function Ceremony() {
     sfx.impact(1);
     sfx.whoosh(1.4);
     sfx.playMusic(2500);
-    stopTimer.current = setTimeout(stopTracker, 1500);
-  }, [target, stopTracker]);
+    timers.current.push(setTimeout(stop, 1500));
+  }, [target, stop]);
+
   useEffect(() => {
     openRef.current = open;
-  }, [open]);
+    grantRef.current = grant;
+  }, [open, grant]);
+
+  const resetState = useCallback(() => {
+    timers.current.forEach(clearTimeout);
+    timers.current = [];
+    scanRef.current = { lock: null, progress: 0, lastT: 0, lastBlip: 0, missing: 0 };
+    scanPct.set(0);
+    target.jump(0);
+    progress.jump(0);
+    lastPalmRef.current = null;
+    grabbedRef.current = false;
+    setGrabbed(false);
+  }, [scanPct, target, progress]);
 
   const begin = useCallback(() => {
     sfx.unlock();
-    setPhaseBoth("ready");
-    void startTracker();
-  }, [startTracker]);
+    resetState();
+    setPhaseBoth("scan");
+    void start();
+  }, [start, resetState]);
 
   const reset = useCallback(() => {
-    if (stopTimer.current) clearTimeout(stopTimer.current);
-    stopTracker();
     sfx.stopMusic();
-    target.jump(0);
-    progress.jump(0);
-    handSeenRef.current = false;
-    setHandSeen(false);
-    setPhaseBoth("ready");
-    void startTracker();
-  }, [target, progress, startTracker, stopTracker]);
+    sfx.stopRiser(true);
+    stop();
+    resetState();
+    setPhaseBoth("scan");
+    void start();
+  }, [start, stop, resetState]);
 
-  // keyboard: → / Space / Enter = open, R = reset, M = music, F = fullscreen
+  // keyboard: Enter/Space start · → skip step · R reset · M music · F fullscreen
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
+      const ph = phaseRef.current;
+      const next = k === "arrowright" || k === "enter" || k === " ";
       if (k === "f") toggleFullscreen();
-      else if (phaseRef.current === "start" && (k === "enter" || k === " ")) begin();
-      else if (phaseRef.current === "ready" && (k === "arrowright" || k === " " || k === "enter")) open();
-      else if (k === "r" && phaseRef.current === "opened") reset();
+      else if (ph === "start" && next) begin();
+      else if (ph === "scan" && next) grant();
+      else if (ph === "slide" && next) open();
+      else if (k === "r" && ph !== "start") reset();
       else if (k === "m") sfx.toggleMusic();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [begin, open, reset]);
+  }, [begin, grant, open, reset]);
 
   // mouse / touch drag fallback on the knob
   const trackRef = useRef<HTMLDivElement>(null);
   const onKnobDown = (e: React.PointerEvent) => {
-    if (phaseRef.current !== "ready") return;
+    if (phaseRef.current !== "slide") return;
     e.preventDefault();
     grabbedRef.current = "mouse";
     setGrabbed(true);
@@ -165,72 +266,117 @@ export default function Ceremony() {
     const up = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
-      if (phaseRef.current === "ready") release();
+      if (phaseRef.current === "slide") release();
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   };
 
   const opened = phase === "opened";
+  const scanning = phase === "scan";
 
   return (
     <main className="fixed inset-0 overflow-hidden bg-black text-white select-none">
-      {opened && <Reveal />}
+      {/* full-screen camera + overlay */}
+      <video ref={videoRef} playsInline muted className="cam-full" />
+      <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
+      <div className="vignette" />
+      {phase === "slide" && <motion.div className="edge-glow" style={{ opacity: edgeGlow }} />}
+      {(scanning || phase === "granted") && <div className={`hud-frame ${phase === "granted" ? "hud-ok" : ""}`} />}
 
-      {/* curtains: outer animates the big open, inner follows slider progress */}
-      <motion.div
-        className="curtain-wrap curtain-left"
-        animate={{ x: opened ? "-105%" : "0%" }}
-        transition={{ duration: opened ? 1.5 : 0, ease: [0.7, 0, 0.2, 1] }}
-      >
-        <motion.div className="curtain" style={{ x: curtainL }} />
-      </motion.div>
-      <motion.div
-        className="curtain-wrap curtain-right"
-        animate={{ x: opened ? "105%" : "0%" }}
-        transition={{ duration: opened ? 1.5 : 0, ease: [0.7, 0, 0.2, 1] }}
-      >
-        <motion.div className="curtain" style={{ x: curtainR }} />
-      </motion.div>
-      {!opened && <motion.div className="gap-glow" style={{ opacity: gapGlow }} />}
-
+      {/* ---------- scan HUD ---------- */}
       <AnimatePresence>
-        {phase === "ready" && (
+        {scanning && (
+          <motion.div key="scan" className="pointer-events-none absolute inset-0 z-20" exit={{ opacity: 0 }}>
+            <div className="absolute left-[3vw] top-[3vw] flex items-center gap-3 font-mono text-sm tracking-[0.3em] text-white/80">
+              <span className="rec-dot" /> FACE VERIFICATION
+            </div>
+            <div className="absolute left-[3vw] top-[calc(3vw+1.8rem)] font-thai text-[clamp(1.4rem,2.6vw,2.6rem)] font-semibold gold-text">
+              {CONFIG.scanTitle}
+            </div>
+            <div className="absolute inset-x-0 bottom-[6vh] flex flex-col items-center gap-2 text-center">
+              {faceCount === 0 ? (
+                <div className="hud-pill font-thai">กำลังค้นหาใบหน้า… กรุณายืนตรงกลางเฟรม</div>
+              ) : (
+                <div className="hud-pill font-thai">
+                  {faceCount > 1 && <span className="text-white/70">พบ {faceCount} คน · ล็อกคนตรงกลาง · </span>}
+                  กำลังสแกนใบหน้า <motion.span className="font-mono text-[var(--gold)]">{scanPctText}</motion.span>
+                </div>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ---------- access granted ---------- */}
+      <AnimatePresence>
+        {phase === "granted" && (
           <motion.div
-            key="ready"
+            key="granted"
+            className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center"
+            exit={{ opacity: 0, scale: 1.1, transition: { duration: 0.4 } }}
+          >
+            <motion.div
+              className="absolute inset-0 bg-[#4ade80]"
+              initial={{ opacity: 0.45 }}
+              animate={{ opacity: 0 }}
+              transition={{ duration: 0.6 }}
+            />
+            <motion.div
+              className="granted-card"
+              initial={{ scale: 0.4, opacity: 0, filter: "blur(20px)" }}
+              animate={{ scale: 1, opacity: 1, filter: "blur(0px)" }}
+              transition={{ type: "spring", stiffness: 260, damping: 18 }}
+            >
+              <svg viewBox="0 0 52 52" className="h-[12vh] w-[12vh]">
+                <motion.circle
+                  cx="26"
+                  cy="26"
+                  r="24"
+                  fill="none"
+                  stroke="#4ade80"
+                  strokeWidth="3"
+                  initial={{ pathLength: 0 }}
+                  animate={{ pathLength: 1 }}
+                  transition={{ duration: 0.5 }}
+                />
+                <motion.path
+                  d="M15 27 l7 7 l15 -16"
+                  fill="none"
+                  stroke="#4ade80"
+                  strokeWidth="4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  initial={{ pathLength: 0 }}
+                  animate={{ pathLength: 1 }}
+                  transition={{ duration: 0.4, delay: 0.4 }}
+                />
+              </svg>
+              <div className="font-mono text-sm tracking-[0.5em] text-[#4ade80]">ACCESS GRANTED</div>
+              <div className="font-thai text-[clamp(1.8rem,4vw,4rem)] font-semibold leading-tight">ยืนยันตัวตนสำเร็จ</div>
+              <div className="font-thai text-[clamp(1rem,2vw,2rem)] text-white/85">ยินดีต้อนรับ {CONFIG.verifiedName}</div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ---------- faint slider over the camera ---------- */}
+      <AnimatePresence>
+        {phase === "slide" && (
+          <motion.div
+            key="slide"
             className="absolute inset-0 z-20"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0, scale: 1.15, filter: "blur(12px)", transition: { duration: 0.35 } }}
           >
-            {/* hand cursor */}
-            {handSeen && (
-              <motion.div
-                className="hand-cursor"
-                style={{ left: cursorLeft, top: cursorTop }}
-                data-grab={grabbed || undefined}
-              />
-            )}
-
-            <div className="absolute inset-x-0 top-[14vh] flex flex-col items-center gap-3 text-center">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/act.png" alt="" className="h-[14vh] opacity-90 drop-shadow-[0_0_30px_rgba(245,212,138,.5)]" />
-              <motion.h1
-                className="font-thai mt-4 text-[clamp(1.6rem,4vw,4rem)] font-semibold gold-text"
-                style={{ opacity: hintOpacity }}
-              >
-                {CONFIG.promptTitle}
-              </motion.h1>
-              <motion.p
-                className="font-display text-[clamp(0.9rem,1.5vw,1.5rem)] tracking-[0.25em] text-white/60 uppercase"
-                style={{ opacity: hintOpacity }}
-              >
+            <div className="absolute inset-x-0 top-[6vh] flex flex-col items-center gap-2 text-center">
+              <h1 className="font-thai text-[clamp(1.6rem,3.6vw,3.6rem)] font-semibold gold-text">{CONFIG.promptTitle}</h1>
+              <p className="font-display text-[clamp(0.8rem,1.3vw,1.3rem)] uppercase tracking-[0.25em] text-white/70 [text-shadow:0_2px_8px_#000]">
                 {CONFIG.promptSub}
-              </motion.p>
+              </p>
             </div>
-
-            {/* slider */}
-            <div className="absolute inset-x-0 bottom-[22vh] flex justify-center">
+            <div className="absolute inset-x-0 bottom-[8vh] flex justify-center">
               <div ref={trackRef} className="slider-track" data-grab={grabbed || undefined}>
                 <motion.div className="slider-fill" style={{ width: fillWidth }} />
                 <div className="slider-chevrons font-display">
@@ -244,35 +390,35 @@ export default function Ceremony() {
                 </motion.div>
               </div>
             </div>
-
-            {/* camera preview */}
-            <div className="cam">
-              <video ref={videoRef} playsInline muted className="cam-video" />
-              <canvas ref={canvasRef} className="cam-video" />
-              <div className="cam-zone" style={{ width: `${CONFIG.grabZone * 100}%` }} />
-              <div className="cam-status font-thai">
-                <span className={`dot ${handSeen ? "dot-on" : ""}`} />
-                {camStatus === "loading" && "กำลังเปิดกล้อง / โหลดโมเดล…"}
-                {camStatus === "ready" && (handSeen ? (grabbed ? "จับแล้ว! ปัดไปทางขวา" : "เจอมือแล้ว — ยกไปทางซ้าย") : "ยกมือขึ้นหน้ากล้อง")}
-                {camStatus === "error" && `กล้องใช้ไม่ได้: ${camError} (ใช้เมาส์ลาก / กด →)`}
-              </div>
-            </div>
           </motion.div>
         )}
       </AnimatePresence>
 
+      {opened && <Reveal />}
+
+      {/* camera status */}
+      {!opened && phase !== "start" && status !== "ready" && (
+        <div className="absolute bottom-4 left-4 z-40 rounded-full bg-black/60 px-4 py-2 font-thai text-sm">
+          {status === "loading" && "กำลังเปิดกล้อง / โหลดโมเดล…"}
+          {status === "error" && `กล้องใช้ไม่ได้: ${error} — กด → เพื่อข้ามขั้น`}
+        </div>
+      )}
+
+      {/* ---------- start ---------- */}
       <AnimatePresence>
         {phase === "start" && (
           <motion.div
             key="start"
-            className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-8 bg-black/60 backdrop-blur-sm"
+            className="start-bg absolute inset-0 z-50 flex flex-col items-center justify-center gap-8"
             exit={{ opacity: 0, transition: { duration: 0.5 } }}
           >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/logo.png" alt="" className="h-[18vh] drop-shadow-[0_0_30px_rgba(245,212,138,.5)]" />
             <button onClick={begin} className="start-btn font-thai">
               เริ่มระบบ
             </button>
-            <p className="font-thai text-center text-sm text-white/60">
-              เปิดกล้อง + เสียง · กด F เต็มจอ · → เปิดงานด้วยคีย์บอร์ด · R รีเซ็ต · M เปิด/ปิดเพลง
+            <p className="text-center font-thai text-sm text-white/60">
+              เปิดกล้อง + เสียง · F เต็มจอ · → ข้ามขั้น (สแกน / สไลด์) · R เริ่มใหม่ · M เปิด/ปิดเพลง
             </p>
           </motion.div>
         )}

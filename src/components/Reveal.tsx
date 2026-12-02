@@ -44,21 +44,18 @@ export default function Reveal() {
       burst(0.5, 0.5, 160, 55);
     });
 
-    at(2000, () => {
+    at(1500, () => {
       setStep(2);
-      sfx.whoosh(0.9);
       sfx.shimmer();
-    });
-    at(2700, () => {
-      sfx.impact(0.45);
-      void shake.start({ x: [0, -12, 10, -6, 3, 0], transition: { duration: 0.45 } });
       stars();
     });
-    at(3300, () => {
+    at(2300, () => {
       setStep(3);
-      sfx.shimmer();
+      sfx.impact(0.45);
+      void shake.start({ x: [0, -12, 10, -6, 3, 0], transition: { duration: 0.45 } });
       cannons(0.8);
     });
+    at(3000, () => sfx.shimmer());
 
     // continuous fireworks
     const r = rng(7);
@@ -84,7 +81,7 @@ export default function Reveal() {
       // busy at first, then calmer
       fireworkTimer = setTimeout(loop, count < 12 ? 450 + r() * 600 : 1800 + r() * 2200);
     };
-    at(3900, loop);
+    at(3400, loop);
 
     return () => {
       timers.forEach(clearTimeout);
@@ -144,33 +141,22 @@ export default function Reveal() {
       {/* shockwaves */}
       <Shockwaves key="sw0" delay={0} />
       {step >= 1 && <Shockwaves key="sw1" delay={0} color="rgba(245,212,138,0.9)" />}
-      {step >= 2 && <Shockwaves key="sw2" delay={0.7} color="rgba(120,150,255,0.8)" />}
+      {step >= 3 && <Shockwaves key="sw2" delay={0} color="rgba(120,150,255,0.8)" />}
 
-      {/* logos */}
-      <div className="absolute inset-0 flex flex-col items-center justify-center gap-[3vh]">
-        <div className="flex items-center justify-center gap-[5vw]">
-          <motion.div layout transition={{ layout: { type: "spring", stiffness: 120, damping: 18 } }}>
-            <motion.div
-              initial={{ scale: 5, opacity: 0, rotate: -25, filter: "blur(40px)" }}
-              animate={{ scale: 1, opacity: 1, rotate: 0, filter: "blur(0px)" }}
-              transition={{ delay: 0.25, type: "spring", stiffness: 160, damping: 13, mass: 1.1 }}
-            >
-              <Logo src="/act.png" ratio={1396 / 1732} h="min(50vh, 32vw)" alt="ACT" />
-            </motion.div>
+      {/* logo + title */}
+      <div className="absolute inset-0 flex flex-col items-center justify-center gap-[2.5vh]">
+        <motion.div
+          initial={{ scale: 5, opacity: 0, rotate: -18, filter: "blur(40px)" }}
+          animate={{ scale: 1, opacity: 1, rotate: 0, filter: "blur(0px)" }}
+          transition={{ delay: 0.25, type: "spring", stiffness: 160, damping: 13, mass: 1.1 }}
+        >
+          <motion.div
+            animate={step >= 2 ? { y: [0, -10, 0] } : undefined}
+            transition={{ duration: 4, repeat: Infinity, ease: "easeInOut" }}
+          >
+            <Logo src="/logo.png" ratio={736 / 642} h="min(56vh, 60vw)" alt="ACT Legacy to Future 2026" />
           </motion.div>
-
-          {step >= 2 && (
-            <motion.div
-              layout
-              initial={{ scale: 0, rotateY: 900, opacity: 0, filter: "blur(30px)" }}
-              animate={{ scale: 1, rotateY: 0, opacity: 1, filter: "blur(0px)" }}
-              transition={{ duration: 1.3, ease: [0.2, 0.9, 0.25, 1.15] }}
-              style={{ perspective: 1200 }}
-            >
-              <Logo src="/125year.png" ratio={1708 / 1709} h="min(54vh, 36vw)" alt="125 Anniversary" round />
-            </motion.div>
-          )}
-        </div>
+        </motion.div>
 
         {step >= 3 && <Title />}
       </div>
@@ -199,17 +185,14 @@ function Logo({
   ratio,
   h,
   alt,
-  round,
 }: {
   src: string;
   ratio: number;
   h: string;
   alt: string;
-  round?: boolean;
 }) {
   return (
     <div className="logo-glow relative" style={{ height: h, aspectRatio: ratio }}>
-      {round && <div className="halo" />}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={src} alt={alt} className="relative h-full w-full select-none" draggable={false} />
       <div
@@ -240,25 +223,25 @@ function Shockwaves({ delay, color = "rgba(255,255,255,0.9)" }: { delay: number;
 function Title() {
   const letters = graphemes(CONFIG.title);
   return (
-    <div className="flex flex-col items-center gap-[1.2vh] text-center">
-      <div className="flex flex-wrap justify-center font-display text-[clamp(2rem,5.2vw,6rem)] font-bold leading-none tracking-[0.08em]">
+    <div className="flex flex-col items-center gap-[0.6vh] text-center font-thai">
+      <div className="flex flex-wrap justify-center text-[clamp(2.2rem,5.4vw,6.2rem)] font-bold leading-[1.05] tracking-[0.01em]">
         {letters.map((ch, i) => (
           <motion.span
             key={i}
             className="gold-text inline-block"
             initial={{ y: -120, opacity: 0, rotateX: 90, scale: 2 }}
             animate={{ y: 0, opacity: 1, rotateX: 0, scale: 1 }}
-            transition={{ delay: i * 0.045, type: "spring", stiffness: 260, damping: 14 }}
+            transition={{ delay: i * 0.04, type: "spring", stiffness: 260, damping: 14 }}
           >
-            {ch === " " ? " " : ch}
+            {ch === " " ? "\u00a0" : ch}
           </motion.span>
         ))}
       </div>
       <motion.div
-        className="font-thai text-[clamp(1rem,2.2vw,2.4rem)] font-light text-white/90"
-        initial={{ opacity: 0, y: 30, scale: 1.3, filter: "blur(16px)" }}
+        className="text-[clamp(1.3rem,3vw,3.4rem)] font-semibold leading-tight text-white [text-shadow:0_0_24px_rgba(120,150,255,.6),0_2px_0_rgba(0,0,0,.5)]"
+        initial={{ opacity: 0, y: 30, scale: 1.4, filter: "blur(16px)" }}
         animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
-        transition={{ delay: letters.length * 0.045 + 0.2, duration: 1.2, ease: [0.16, 1, 0.3, 1] }}
+        transition={{ delay: letters.length * 0.04 + 0.15, duration: 1.1, ease: [0.16, 1, 0.3, 1] }}
       >
         {CONFIG.subtitle}
       </motion.div>
@@ -306,7 +289,7 @@ function stars() {
     scalar: 1.8,
     ticks: 260,
     gravity: 0.5,
-    origin: { x: 0.62, y: 0.42 },
+    origin: { x: 0.5, y: 0.35 },
     zIndex: 40,
   });
 }

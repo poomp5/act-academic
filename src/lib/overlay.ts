@@ -6,6 +6,13 @@ const GOLD = "#f5d48a";
 const GREEN = "#4ade80";
 const MONO = "600 13px ui-monospace, SFMono-Regular, Menlo, monospace";
 
+let cachedFont = "";
+/** canvas can't read CSS variables, so borrow the body's resolved (Kanit) font */
+function bodyFont() {
+  if (!cachedFont) cachedFont = getComputedStyle(document.body).fontFamily || "sans-serif";
+  return cachedFont;
+}
+
 export type Box = { x0: number; y0: number; x1: number; y1: number; cx: number; cy: number; size: number };
 
 export function faceBox(lms: NormalizedLandmark[], map: VisionFrame["map"]): Box {
@@ -225,16 +232,24 @@ export function drawGrabZone(f: VisionFrame, zone: number, visible: number) {
   ctx.save();
   ctx.globalAlpha = visible * (0.7 + Math.sin(now / 400) * 0.3);
   const g = ctx.createLinearGradient(0, 0, x, 0);
-  g.addColorStop(0, "rgba(245,212,138,0.22)");
-  g.addColorStop(1, "rgba(245,212,138,0)");
+  g.addColorStop(0, "rgba(245,212,138,0.4)");
+  g.addColorStop(1, "rgba(245,212,138,0.05)");
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, x, H);
-  ctx.strokeStyle = "rgba(245,212,138,0.5)";
-  ctx.setLineDash([10, 12]);
-  ctx.lineWidth = 2;
+  ctx.shadowColor = "#000";
+  ctx.shadowBlur = 6;
+  ctx.strokeStyle = "rgba(245,212,138,0.9)";
+  ctx.setLineDash([12, 12]);
+  ctx.lineDashOffset = -now / 40;
+  ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.moveTo(x, 0);
   ctx.lineTo(x, H);
   ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.font = `600 ${Math.round(Math.max(18, W * 0.018))}px ${bodyFont()}`;
+  ctx.fillStyle = "#fff3cf";
+  ctx.textAlign = "center";
+  ctx.fillText("✋ ยกมือตรงนี้", x / 2, H * 0.42);
   ctx.restore();
 }
