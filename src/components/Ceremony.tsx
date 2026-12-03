@@ -167,7 +167,29 @@ export default function Ceremony() {
 
   const visionMode: VisionMode =
     phase === "scan" || phase === "granted" ? "face" : phase === "slide" ? "hand" : "off";
-  const { videoRef, canvasRef, status, error, start, stop } = useVision(visionMode, onFrame);
+  // camera zoom: 1 = whole frame visible. Adjust live with - / = (saved in this browser)
+  const [zoom, setZoom] = useState(CONFIG.cameraZoom);
+  useEffect(() => {
+    const saved = Number(localStorage.getItem("cameraZoom"));
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (saved > 0) setZoom(saved);
+  }, []);
+  const [zoomToast, setZoomToast] = useState(false);
+  const changeZoom = useCallback((d: number) => {
+    setZoom((z) => {
+      const nz = Math.round(Math.min(2.5, Math.max(0.4, z + d)) * 100) / 100;
+      localStorage.setItem("cameraZoom", String(nz));
+      return nz;
+    });
+    setZoomToast(true);
+  }, []);
+  useEffect(() => {
+    if (!zoomToast) return;
+    const t = setTimeout(() => setZoomToast(false), 1200);
+    return () => clearTimeout(t);
+  }, [zoomToast, zoom]);
+
+  const { videoRef, bgVideoRef, canvasRef, status, error, start, stop } = useVision(visionMode, onFrame, zoom);
 
   // ---------- phase transitions ----------
   const grant = useCallback(() => {
@@ -227,6 +249,11 @@ export default function Ceremony() {
     void start();
   }, [start, stop, resetState]);
 
+  const zoomRef = useRef(zoom);
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
+
   // keyboard: Enter/Space start · → skip step · R reset · M music · F fullscreen
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -239,10 +266,13 @@ export default function Ceremony() {
       else if (ph === "slide" && next) open();
       else if (k === "r" && ph !== "start") reset();
       else if (k === "m") sfx.toggleMusic();
+      else if (k === "-" || k === "_") changeZoom(-0.05);
+      else if (k === "=" || k === "+") changeZoom(0.05);
+      else if (k === "0") changeZoom(1 - zoomRef.current);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [begin, grant, open, reset]);
+  }, [begin, grant, open, reset, changeZoom]);
 
   // mouse / touch drag fallback on the knob
   const trackRef = useRef<HTMLDivElement>(null);
@@ -278,7 +308,14 @@ export default function Ceremony() {
   return (
     <main className="fixed inset-0 overflow-hidden bg-black text-white select-none">
       {/* full-screen camera + overlay */}
-      <video ref={videoRef} playsInline muted className="cam-full" />
+      <video ref={bgVideoRef} playsInline muted className="cam-bg" />
+      <video
+        ref={videoRef}
+        playsInline
+        muted
+        className="cam-full"
+        style={{ transform: `scale(${zoom}) scaleX(-1)` }}
+      />
       <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
       <div className="vignette" />
       {phase === "slide" && <motion.div className="edge-glow" style={{ opacity: edgeGlow }} />}
@@ -396,6 +433,21 @@ export default function Ceremony() {
 
       {opened && <Reveal />}
 
+      {/* zoom indicator */}
+      <AnimatePresence>
+        {zoomToast && (
+          <motion.div
+            key="zoom"
+            className="absolute right-4 top-4 z-50 rounded-full bg-black/70 px-4 py-2 font-mono text-sm"
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+          >
+            CAMERA ZOOM {Math.round(zoom * 100)}%
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* camera status */}
       {!opened && phase !== "start" && status !== "ready" && (
         <div className="absolute bottom-4 left-4 z-40 rounded-full bg-black/60 px-4 py-2 font-thai text-sm">
@@ -418,7 +470,7 @@ export default function Ceremony() {
               เริ่มระบบ
             </button>
             <p className="text-center font-thai text-sm text-white/60">
-              เปิดกล้อง + เสียง · F เต็มจอ · → ข้ามขั้น (สแกน / สไลด์) · R เริ่มใหม่ · M เปิด/ปิดเพลง
+              เปิดกล้อง + เสียง · F เต็มจอ · − / = ซูมกล้อง · → ข้ามขั้น (สแกน / สไลด์) · R เริ่มใหม่ · M เปิด/ปิดเพลง
             </p>
           </motion.div>
         )}

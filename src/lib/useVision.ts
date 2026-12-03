@@ -14,7 +14,7 @@ export type VisionFrame = {
   /** viewport size in CSS px */
   W: number;
   H: number;
-  /** raw landmark (0..1, camera space) → screen px, mirrored + object-fit: cover */
+  /** raw landmark (0..1, camera space) → screen px, mirrored + fitted like the <video> */
   map: (x: number, y: number) => [number, number];
   now: number;
   faceMesh: Connection[];
@@ -28,8 +28,14 @@ export type VisionStatus = "idle" | "loading" | "ready" | "error";
  * frame depending on `mode`, clears the overlay canvas and hands everything to
  * `onFrame` for logic + drawing.
  */
-export function useVision(mode: VisionMode, onFrame: (f: VisionFrame) => void) {
+/**
+ * `zoom` = 1 fills the screen edge to edge (object-fit: cover).
+ * < 1 zooms out (blurred fill shows at the edges), > 1 zooms in.
+ */
+export function useVision(mode: VisionMode, onFrame: (f: VisionFrame) => void, zoom = 1) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const bgVideoRef = useRef<HTMLVideoElement>(null);
+  const zoomRef = useRef(zoom);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [status, setStatus] = useState<VisionStatus>("idle");
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +45,8 @@ export function useVision(mode: VisionMode, onFrame: (f: VisionFrame) => void) {
   useEffect(() => {
     modeRef.current = mode;
     onFrameRef.current = onFrame;
-  }, [mode, onFrame]);
+    zoomRef.current = zoom;
+  }, [mode, onFrame, zoom]);
 
   const faceRef = useRef<FaceLandmarker | null>(null);
   const handRef = useRef<HandLandmarker | null>(null);
@@ -66,6 +73,7 @@ export function useVision(mode: VisionMode, onFrame: (f: VisionFrame) => void) {
     setError(null);
     try {
       const streamP = navigator.mediaDevices.getUserMedia({
+        // 16:9 to match the projector, so "cover" crops as little as possible
         video: { width: { ideal: 1920 }, height: { ideal: 1080 }, facingMode: "user" },
         audio: false,
       });
@@ -114,6 +122,11 @@ export function useVision(mode: VisionMode, onFrame: (f: VisionFrame) => void) {
       const video = videoRef.current!;
       video.srcObject = stream;
       await video.play();
+      const bg = bgVideoRef.current;
+      if (bg) {
+        bg.srcObject = stream;
+        void bg.play().catch(() => {});
+      }
       setStatus("ready");
 
       const faceMesh = FaceLandmarker.FACE_LANDMARKS_TESSELATION;
@@ -127,7 +140,7 @@ export function useVision(mode: VisionMode, onFrame: (f: VisionFrame) => void) {
         if (!canvas || video.readyState < 2 || video.currentTime === lastTime) return;
         lastTime = video.currentTime;
 
-        // canvas = viewport size (crisp text), map camera coords with "cover"
+        // canvas = viewport size (crisp text)
         const dpr = window.devicePixelRatio || 1;
         const W = window.innerWidth;
         const H = window.innerHeight;
@@ -141,7 +154,8 @@ export function useVision(mode: VisionMode, onFrame: (f: VisionFrame) => void) {
 
         const vw = video.videoWidth;
         const vh = video.videoHeight;
-        const s = Math.max(W / vw, H / vh);
+        // must match the CSS on the <video>: object-fit: cover + scale(zoom)
+        const s = Math.max(W / vw, H / vh) * zoomRef.current;
         const ox = (W - vw * s) / 2;
         const oy = (H - vh * s) / 2;
         const map = (x: number, y: number): [number, number] => [ox + (1 - x) * vw * s, oy + y * vh * s];
@@ -165,5 +179,5 @@ export function useVision(mode: VisionMode, onFrame: (f: VisionFrame) => void) {
 
   useEffect(() => stop, [stop]);
 
-  return { videoRef, canvasRef, status, error, start, stop };
+  return { videoRef, bgVideoRef, canvasRef, status, error, start, stop };
 }

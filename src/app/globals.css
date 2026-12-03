@@ -128,6 +128,16 @@ body {
   object-fit: cover;
   transform: scaleX(-1);
 }
+.cam-bg {
+  /* blurred copy fills the empty space around the fitted camera */
+  position: absolute;
+  inset: -5%;
+  width: 110%;
+  height: 110%;
+  object-fit: cover;
+  transform: scaleX(-1);
+  filter: blur(40px) brightness(0.45) saturate(1.2);
+}
 .vignette {
   position: absolute;
   inset: 0;

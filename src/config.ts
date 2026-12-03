@@ -1,5 +1,9 @@
 // Edit the on-screen text and tuning here.
 export const CONFIG = {
+  /** Camera: 1 = fill the screen edge to edge. <1 zoom out, >1 zoom in.
+   *  Can also be adjusted live with the - and = keys (remembered per browser). */
+  cameraZoom: 1,
+
   /** Face scan (fake identity check) */
   scanTitle: "ระบบยืนยันตัวตน",
   scanMs: 3500, // how long the centre face must stay in frame to pass

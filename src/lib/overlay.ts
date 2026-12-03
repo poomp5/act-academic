@@ -247,9 +247,16 @@ export function drawGrabZone(f: VisionFrame, zone: number, visible: number) {
   ctx.lineTo(x, H);
   ctx.stroke();
   ctx.setLineDash([]);
-  ctx.font = `600 ${Math.round(Math.max(18, W * 0.018))}px ${bodyFont()}`;
-  ctx.fillStyle = "#fff3cf";
+  // plain label, no emoji
+  ctx.globalAlpha = visible;
+  ctx.shadowBlur = 12;
+  ctx.shadowColor = "rgba(0,0,0,0.6)";
   ctx.textAlign = "center";
-  ctx.fillText("✋ ยกมือตรงนี้", x / 2, H * 0.42);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `500 ${Math.round(Math.max(18, W * 0.017))}px ${bodyFont()}`;
+  ctx.fillText("ยกมือตรงนี้", x / 2, H * 0.42);
+  ctx.fillStyle = "rgba(255,255,255,0.7)";
+  ctx.font = `300 ${Math.round(Math.max(13, W * 0.011))}px ${bodyFont()}`;
+  ctx.fillText("แล้วปัดไปทางขวา", x / 2, H * 0.42 + Math.max(26, W * 0.022));
   ctx.restore();
 }

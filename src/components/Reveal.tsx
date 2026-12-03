@@ -16,11 +16,6 @@ function rng(seed: number) {
   };
 }
 
-function graphemes(s: string) {
-  const seg = new Intl.Segmenter("th", { granularity: "grapheme" });
-  return Array.from(seg.segment(s), (x) => x.segment);
-}
-
 export default function Reveal() {
   const [step, setStep] = useState(0); // 0 flash, 1 ACT landed, 2 125 in, 3 title
   const shake = useAnimationControls();
@@ -220,31 +215,38 @@ function Shockwaves({ delay, color = "rgba(255,255,255,0.9)" }: { delay: number;
   );
 }
 
+const EASE = [0.22, 1, 0.36, 1] as const;
+
+/** Clean, restrained title: text slides up from behind a mask, thin rule between lines. */
 function Title() {
-  const letters = graphemes(CONFIG.title);
   return (
-    <div className="flex flex-col items-center gap-[0.6vh] text-center font-thai">
-      <div className="flex flex-wrap justify-center text-[clamp(2.2rem,5.4vw,6.2rem)] font-bold leading-[1.05] tracking-[0.01em]">
-        {letters.map((ch, i) => (
-          <motion.span
-            key={i}
-            className="gold-text inline-block"
-            initial={{ y: -120, opacity: 0, rotateX: 90, scale: 2 }}
-            animate={{ y: 0, opacity: 1, rotateX: 0, scale: 1 }}
-            transition={{ delay: i * 0.04, type: "spring", stiffness: 260, damping: 14 }}
-          >
-            {ch === " " ? "\u00a0" : ch}
-          </motion.span>
-        ))}
+    <div className="flex flex-col items-center text-center font-thai text-white [text-shadow:0_2px_24px_rgba(0,0,0,0.45)]">
+      <div className="overflow-hidden pb-[0.08em]">
+        <motion.h1
+          className="text-[clamp(2.4rem,5.6vw,6.4rem)] font-semibold leading-[1.1] tracking-[-0.01em]"
+          initial={{ y: "110%" }}
+          animate={{ y: 0 }}
+          transition={{ duration: 0.9, ease: EASE }}
+        >
+          {CONFIG.title}
+        </motion.h1>
       </div>
       <motion.div
-        className="text-[clamp(1.3rem,3vw,3.4rem)] font-semibold leading-tight text-white [text-shadow:0_0_24px_rgba(120,150,255,.6),0_2px_0_rgba(0,0,0,.5)]"
-        initial={{ opacity: 0, y: 30, scale: 1.4, filter: "blur(16px)" }}
-        animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
-        transition={{ delay: letters.length * 0.04 + 0.15, duration: 1.1, ease: [0.16, 1, 0.3, 1] }}
-      >
-        {CONFIG.subtitle}
-      </motion.div>
+        className="my-[1.4vh] h-px bg-white/50"
+        initial={{ width: 0 }}
+        animate={{ width: "min(26vw, 340px)" }}
+        transition={{ delay: 0.45, duration: 0.8, ease: EASE }}
+      />
+      <div className="overflow-hidden">
+        <motion.p
+          className="text-[clamp(1.1rem,2.2vw,2.4rem)] font-light tracking-[0.06em] text-white/85"
+          initial={{ y: "110%" }}
+          animate={{ y: 0 }}
+          transition={{ delay: 0.6, duration: 0.9, ease: EASE }}
+        >
+          {CONFIG.subtitle}
+        </motion.p>
+      </div>
     </div>
   );
 }
